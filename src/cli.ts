@@ -91,4 +91,20 @@ export class TraceCLI {
     const output = await this.exec(args);
     return JSON.parse(output);
   }
+
+  async checkStaleFacts(cwd?: string): Promise<any> {
+    return new Promise((resolve, reject) => {
+      execFile('trace-brain', ['facts', 'check-stale', '--json'], { cwd, maxBuffer: 1024 * 1024, timeout: 10000 }, (err, stdout, stderr) => {
+        if (err) {
+          reject(new Error(stderr || err.message));
+          return;
+        }
+        try {
+          resolve(JSON.parse(stdout));
+        } catch (parseErr: any) {
+          reject(parseErr);
+        }
+      });
+    });
+  }
 }

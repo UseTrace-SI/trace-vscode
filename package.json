@@ -25,6 +25,7 @@
   ],
   "activationEvents": [
     "onCommand:trace.checkpointView",
+    "onCommand:trace.checkStaleFacts",
     "onCommand:trace.dashboard",
     "onCommand:trace.reviewFindings",
     "onCommand:trace.sessionHistory",
@@ -68,6 +69,10 @@
       {
         "command": "trace.cloneRepository",
         "title": "Trace: Clone Repository (placeholder)"
+      },
+      {
+        "command": "trace.checkStaleFacts",
+        "title": "Trace: Check Stale Decisions & Memory Poisoning"
       }
     ],
     "configuration": {

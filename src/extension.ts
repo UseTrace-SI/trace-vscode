@@ -527,6 +527,27 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }),
 
+    vscode.commands.registerCommand('trace.checkStaleFacts', async () => {
+      try {
+        const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const report = await cli.checkStaleFacts(cwd);
+        const stale = report?.stale_missing ?? 0;
+        const poisoned = report?.poisoned ?? 0;
+        const verified = report?.verified ?? 0;
+        if (stale > 0 || poisoned > 0) {
+          vscode.window.showWarningMessage(
+            `Trace Brain: ${stale} stale decision(s), ${poisoned} memory-poisoning warning(s), ${verified} verified.`
+          );
+        } else {
+          vscode.window.showInformationMessage(
+            `Trace Brain: all ${verified} code-linked decisions verified (0 stale, 0 poisoned).`
+          );
+        }
+      } catch (err: any) {
+        vscode.window.showErrorMessage(`Trace Brain stale check: ${err.message}`);
+      }
+    }),
+
     vscode.window.onDidChangeActiveTextEditor(editor => {
       if (editor && decorator) decorator.decorate(editor);
     }),
