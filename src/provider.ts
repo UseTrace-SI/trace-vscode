@@ -36,6 +36,57 @@ export interface Turn {
   prompt: string;
   toolCalls: number;
   startedAt: number;
+  tokensIn?: number;
+  tokensOut?: number;
+  tokens?: number;
+}
+
+export interface TraceMessage {
+  role: string;
+  agent?: string;
+  content: string;
+  at: number;
+  step?: number;
+  sessionId?: string;
+}
+
+export interface Checkpoint {
+  step: number;
+  tag?: string;
+  agent?: string;
+  prompt?: string;
+  reasoning?: string;
+  intent?: string;
+  toolCalls?: string | number;
+  files?: string[];
+  symbols?: string[];
+  diff?: string;
+  truncated?: boolean;
+  tokensIn?: number;
+  tokensOut?: number;
+  totalTokens?: number;
+}
+
+export interface TraceStats {
+  root?: string;
+  sessions: number;
+  turns: number;
+  keyframes: number;
+  ops: number;
+  messages: number;
+  commits: number;
+  agents: Record<string, number>;
+  oldestStep?: number;
+  newestStep?: number;
+  storageBytes: number;
+  tokensIn: number;
+  tokensOut: number;
+}
+
+export interface Repository {
+  name: string;
+  path: string;
+  status?: TraceStatus;
 }
 
 export interface ReviewFinding {
@@ -139,10 +190,171 @@ export class TraceProvider {
         prompt: t.prompt || '',
         toolCalls: t.tool_calls || 0,
         startedAt: t.started_at || 0,
+        tokensIn: t.tokens_in ?? t.tokensIn,
+        tokensOut: t.tokens_out ?? t.tokensOut,
+        tokens: t.tokens ?? t.token_count ?? t.total_tokens,
       }));
     } catch {
       return [];
     }
+  }
+
+  async messages(sessionId?: string, step?: number, limit?: number): Promise<TraceMessage[]> {
+    try {
+      const raw = await this.cli.messages(sessionId, step, limit);
+      return (raw || []).map((m: any) => ({
+        role: m.role || 'assistant',
+        agent: m.agent,
+        content: m.content || '',
+        at: m.at || 0,
+        step: m.step,
+        sessionId: m.session_id || m.sessionId || sessionId,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  async show(step: number): Promise<Checkpoint> {
+    try {
+      const raw = await this.cli.show(step);
+      return this.mapCheckpoint(raw, step);
+    } catch {
+      return { step };
+    }
+  }
+
+  async stats(): Promise<TraceStats> {
+    try {
+      const raw = await this.cli.stats();
+      return this.mapStats(raw);
+    } catch {
+      return { sessions: 0, turns: 0, keyframes: 0, ops: 0, messages: 0, commits: 0, agents: {}, storageBytes: 0, tokensIn: 0, tokensOut: 0 };
+    }
+  }
+
+  async log(): Promise<any[]> {
+    try {
+      return await this.cli.log();
+    } catch {
+      return [];
+    }
+  }
+
+  async repositories(): Promise<Repository[]> {
+    try {
+      const status = await this.status();
+      if (status.repo) {
+        return [{ name: status.repoName || String(status.repo).split('/').pop() || 'repo', path: status.repo, status }];
+      }
+    } catch {}
+    return [];
+  }
+
+  async transcript(sessionId?: string, step?: number, limit?: number): Promise<TraceMessage[]> {
+    const fn = (this.cli as any).transcript;
+    try {
+      if (typeof fn === 'function') {
+        const raw = await fn.call(this.cli, sessionId, step, limit);
+        return (raw || []).map((m: any) => ({
+          role: m.role || 'assistant',
+          agent: m.agent,
+          content: m.content || '',
+          at: m.at || 0,
+          step: m.step,
+          sessionId: m.session_id || m.sessionId || sessionId,
+        }));
+      }
+    } catch {}
+    return this.messages(sessionId, step, limit);
+  }
+
+  async turn(step: number): Promise<Checkpoint> {
+    const fn = (this.cli as any).turn;
+    try {
+      if (typeof fn === 'function') {
+        const raw = await fn.call(this.cli, step);
+        return this.mapCheckpoint(raw, step);
+      }
+    } catch {}
+    return this.show(step);
+  }
+
+  async checkpoint(step: number): Promise<Checkpoint> {
+    const fn = (this.cli as any).checkpoint;
+    try {
+      if (typeof fn === 'function') {
+        const raw = await fn.call(this.cli, step);
+        return this.mapCheckpoint(raw, step);
+      }
+    } catch {}
+    return this.show(step);
+  }
+
+  private mapCheckpoint(raw: any, step: number): Checkpoint {
+    return {
+      step: raw?.step ?? step,
+      tag: raw?.tag,
+      agent: raw?.agent,
+      prompt: raw?.prompt,
+      reasoning: raw?.reasoning,
+      intent: raw?.reasoning || raw?.prompt,
+      toolCalls: raw?.tool_calls ?? raw?.toolCalls,
+      files: raw?.files,
+      symbols: raw?.symbols,
+      diff: raw?.diff,
+      truncated: raw?.truncated,
+      tokensIn: raw?.tokens_in ?? raw?.tokensIn,
+      tokensOut: raw?.tokens_out ?? raw?.tokensOut,
+      totalTokens: raw?.tokens ?? raw?.total_tokens ?? raw?.totalTokens,
+    };
+  }
+
+  async dashboard(): Promise<TraceStats> {
+    const fn = (this.cli as any).dashboard;
+    try {
+      if (typeof fn === 'function') {
+        const raw = await fn.call(this.cli);
+        return this.mapStats(raw);
+      }
+    } catch {}
+    return this.stats();
+  }
+
+  private mapStats(raw: any): TraceStats {
+    const agents = raw?.agents || {};
+    const agentMap: Record<string, number> = {};
+    for (const k of Object.keys(agents)) agentMap[k] = Number(agents[k]);
+    return {
+      root: raw?.root,
+      sessions: Number(raw?.sessions || 0),
+      turns: Number(raw?.turns || 0),
+      keyframes: Number(raw?.keyframes || 0),
+      ops: Number(raw?.ops || 0),
+      messages: Number(raw?.messages || 0),
+      commits: Number(raw?.commits || 0),
+      agents: agentMap,
+      oldestStep: raw?.oldest_step ?? raw?.oldestStep,
+      newestStep: raw?.newest_step ?? raw?.newestStep,
+      storageBytes: Number(raw?.storage_bytes ?? raw?.storageBytes ?? 0),
+      tokensIn: Number(raw?.tokens_in ?? raw?.tokensIn ?? 0),
+      tokensOut: Number(raw?.tokens_out ?? raw?.tokensOut ?? 0),
+    };
+  }
+
+  async repos(): Promise<Repository[]> {
+    const fn = (this.cli as any).repos;
+    try {
+      if (typeof fn === 'function') {
+        const raw = await fn.call(this.cli);
+        // if status-like single object
+        if (raw && raw.repo) {
+          return [{ name: raw.repoName || String(raw.repo).split('/').pop() || 'repo', path: raw.repo, status: raw }];
+        }
+        if (Array.isArray(raw)) return raw;
+      }
+    } catch {}
+    return this.repositories();
   }
 
   async reviewFindings(): Promise<ReviewFinding[]> {

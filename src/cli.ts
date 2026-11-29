@@ -46,8 +46,49 @@ export class TraceCLI {
     return parsed.findings || [];
   }
 
-  async status(): Promise<any> {
-    const output = await this.exec(['status', '--json']);
+  async messages(session?: string, step?: number, limit?: number, offset?: number): Promise<any[]> {
+    const args = ['messages', '--json'];
+    if (session) args.push('--session', session);
+    if (step != null && step > 0) args.push('--step', String(step));
+    if (limit) args.push('--limit', String(limit));
+    if (offset) args.push('--offset', String(offset));
+    const output = await this.exec(args);
+    const parsed = JSON.parse(output);
+    return Array.isArray(parsed) ? parsed : [];
+  }
+
+  async show(step: number): Promise<any> {
+    const output = await this.exec(['show', '--json', String(step)]);
+    return JSON.parse(output);
+  }
+
+  async stats(): Promise<any> {
+    const output = await this.exec(['stats', '--json']);
+    return JSON.parse(output);
+  }
+
+  async log(limit?: number): Promise<any[]> {
+    const output = await this.exec(['log', '--json']);
+    const parsed = JSON.parse(output);
+    return Array.isArray(parsed) ? parsed : [];
+  }
+
+  async tokens(): Promise<any> {
+    const output = await this.exec(['tokens', '--json']);
+    return JSON.parse(output);
+  }
+
+  async checkpoint(step: number): Promise<any> { return this.show(step); }
+  async turn(step: number): Promise<any> { return this.show(step); }
+  async transcript(session?: string, step?: number, limit?: number, offset?: number): Promise<any[]> { return this.messages(session, step, limit, offset); }
+  async dashboard(): Promise<any> { return this.stats(); }
+  async repos(repoPath?: string): Promise<any> { return this.status(repoPath); }
+
+
+  async status(repoPath?: string): Promise<any> {
+    const args = ['status', '--json'];
+    if (repoPath) args.push('--repo', repoPath);
+    const output = await this.exec(args);
     return JSON.parse(output);
   }
 }

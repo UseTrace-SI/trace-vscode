@@ -24,10 +24,15 @@
     "agent"
   ],
   "activationEvents": [
-    "workspaceContains:.trace",
-    "onCommand:trace.why",
+    "onCommand:trace.checkpointView",
+    "onCommand:trace.dashboard",
+    "onCommand:trace.reviewFindings",
     "onCommand:trace.sessionHistory",
-    "onCommand:trace.reviewFindings"
+    "onCommand:trace.transcriptTimeline",
+    "onCommand:trace.turnView",
+    "onCommand:trace.why",
+    "onView:trace.repositories",
+    "workspaceContains:.trace"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -43,6 +48,26 @@
       {
         "command": "trace.reviewFindings",
         "title": "Trace: Show Review Findings"
+      },
+      {
+        "command": "trace.transcriptTimeline",
+        "title": "Trace: Open Transcript Timeline"
+      },
+      {
+        "command": "trace.turnView",
+        "title": "Trace: Show Turn/Checkpoint View"
+      },
+      {
+        "command": "trace.checkpointView",
+        "title": "Trace: Show Checkpoint/Turn View"
+      },
+      {
+        "command": "trace.dashboard",
+        "title": "Trace: Open Dashboard"
+      },
+      {
+        "command": "trace.cloneRepository",
+        "title": "Trace: Clone Repository (placeholder)"
       }
     ],
     "configuration": {
@@ -79,6 +104,14 @@
           "description": "Re-decorate active editor when window regains focus"
         }
       }
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "trace.repositories",
+          "name": "Trace Repositories"
+        }
+      ]
     }
   },
   "scripts": {
