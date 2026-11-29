@@ -13,6 +13,22 @@ export interface Session {
   id: string;
   agent: string;
   startedAt: number;
+  tokens?: number;
+  tokenCount?: number;
+  totalTokens?: number;
+  tokenUsage?: number;
+  tokensIn?: number;
+  tokensOut?: number;
+}
+
+export interface TraceStatus {
+  repo?: string;
+  repoName?: string;
+  daemonUp?: boolean;
+  activeSessions?: number;
+  latestStep?: number;
+  sizeBytes?: number;
+  pendingEvents?: number;
 }
 
 export interface Turn {
@@ -65,13 +81,53 @@ export class TraceProvider {
   async sessions(): Promise<Session[]> {
     try {
       const raw = await this.cli.sessions();
-      return raw.map((s: any) => ({
-        id: s.id,
-        agent: s.agent || 'unknown',
-        startedAt: s.started_at || 0,
-      }));
+      return raw.map((s: any) => {
+        const tokensIn = s.tokens_in ?? s.tokensIn ?? s.tokensInbound;
+        const tokensOut = s.tokens_out ?? s.tokensOut ?? s.tokensOutbound;
+        let total: number | undefined;
+        if (s.tokens != null) total = Number(s.tokens);
+        else if (s.token_count != null) total = Number(s.token_count);
+        else if (s.total_tokens != null) total = Number(s.total_tokens);
+        else if (s.tokenCount != null) total = Number(s.tokenCount);
+        else if (s.totalTokens != null) total = Number(s.totalTokens);
+        else if (s.token_usage != null) total = Number(s.token_usage);
+        else if (tokensIn != null || tokensOut != null) total = Number(tokensIn || 0) + Number(tokensOut || 0);
+        const session: Session = {
+          id: s.id,
+          agent: s.agent || 'unknown',
+          startedAt: s.started_at || 0,
+        };
+        if (total != null && !Number.isNaN(total)) {
+          session.tokens = total;
+          session.tokenCount = total;
+          session.totalTokens = total;
+          session.tokenUsage = total;
+        }
+        if (tokensIn != null) session.tokensIn = Number(tokensIn);
+        if (tokensOut != null) session.tokensOut = Number(tokensOut);
+        return session;
+      });
     } catch {
       return [];
+    }
+  }
+
+  async status(): Promise<TraceStatus> {
+    try {
+      const fn = (this.cli as any).status;
+      if (typeof fn !== 'function') return {};
+      const raw = await fn.call(this.cli);
+      return {
+        repo: raw?.repo,
+        repoName: raw?.repo_name,
+        daemonUp: raw?.daemon_up,
+        activeSessions: raw?.active_sessions,
+        latestStep: raw?.latest_step,
+        sizeBytes: raw?.size_bytes,
+        pendingEvents: raw?.pending_events,
+      };
+    } catch {
+      return {};
     }
   }
 

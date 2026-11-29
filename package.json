@@ -67,6 +67,16 @@
           ],
           "default": "inline",
           "description": "How to display provenance information"
+        },
+        "trace.showStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show active session count in the status bar"
+        },
+        "trace.autoRefresh": {
+          "type": "boolean",
+          "default": true,
+          "description": "Re-decorate active editor when window regains focus"
         }
       }
     }

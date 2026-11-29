@@ -45,4 +45,9 @@ export class TraceCLI {
     const parsed = JSON.parse(output);
     return parsed.findings || [];
   }
+
+  async status(): Promise<any> {
+    const output = await this.exec(['status', '--json']);
+    return JSON.parse(output);
+  }
 }

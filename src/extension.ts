@@ -6,6 +6,8 @@ import { ProvenanceDecorator } from './decorator';
 let decorator: ProvenanceDecorator | undefined;
 let diagnosticCollection: vscode.DiagnosticCollection | undefined;
 let decorateTimer: ReturnType<typeof setTimeout> | undefined;
+let statusBarItem: vscode.StatusBarItem | undefined;
+let statusInterval: ReturnType<typeof setInterval> | undefined;
 
 function scheduleDecorate(editor: vscode.TextEditor) {
   if (decorateTimer) clearTimeout(decorateTimer);
@@ -20,6 +22,57 @@ export function activate(context: vscode.ExtensionContext) {
   decorator = new ProvenanceDecorator(provider);
   diagnosticCollection = vscode.languages.createDiagnosticCollection('trace-review');
   context.subscriptions.push(diagnosticCollection);
+
+  statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  statusBarItem.name = 'Trace';
+  context.subscriptions.push(statusBarItem);
+
+  const updateStatusBar = async () => {
+    if (!statusBarItem) return;
+    const config = vscode.workspace.getConfiguration('trace');
+    if (!config.get('showStatusBar', true)) {
+      statusBarItem.hide();
+      return;
+    }
+    try {
+      const status = await provider.status();
+      const count = status.activeSessions ?? 0;
+      statusBarItem.text = count > 0 ? `Trace: ${count} active` : 'Trace: idle';
+      statusBarItem.tooltip = `Trace status: ${count} active session${count === 1 ? '' : 's'}`;
+      statusBarItem.show();
+    } catch {
+      statusBarItem.text = 'Trace: unavailable';
+      statusBarItem.show();
+    }
+  };
+
+  context.subscriptions.push(
+    vscode.window.onDidChangeWindowState(state => {
+      if (state.focused) {
+        updateStatusBar();
+        const config = vscode.workspace.getConfiguration('trace');
+        if (config.get('autoRefresh', true)) {
+          const editor = vscode.window.activeTextEditor;
+          if (editor && decorator) decorator.decorate(editor);
+        }
+      }
+    })
+  );
+
+  statusInterval = setInterval(() => {
+    updateStatusBar();
+  }, 30000);
+  context.subscriptions.push({ dispose: () => { if (statusInterval) clearInterval(statusInterval); } });
+
+  updateStatusBar();
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration(e => {
+      if (e.affectsConfiguration('trace.showStatusBar') || e.affectsConfiguration('trace.autoRefresh')) {
+        updateStatusBar();
+      }
+    })
+  );
 
   context.subscriptions.push(
     vscode.commands.registerCommand('trace.why', async () => {
@@ -50,7 +103,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
         const items = sessions.map(s => ({
           label: `${s.agent} — ${s.id.slice(0, 8)}`,
-          description: new Date(s.startedAt).toLocaleString(),
+          description: `${new Date(s.startedAt).toLocaleString()}${s.tokens != null ? ` · ${s.tokens} tokens` : ''}`,
           detail: `Session ${s.id}`,
           session: s,
         }));
@@ -128,5 +181,8 @@ export function activate(context: vscode.ExtensionContext) {
 
 export function deactivate() {
   if (decorateTimer) clearTimeout(decorateTimer);
+  if (statusInterval) clearInterval(statusInterval);
+  statusInterval = undefined;
+  statusBarItem = undefined;
   decorator = undefined;
 }
