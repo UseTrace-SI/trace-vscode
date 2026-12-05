@@ -1,0 +1,43 @@
+name: Check VS Code extension
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        vscode: ['1.85.2', '1.148.0']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Package the extension
+        run: npm run package -- --out "$RUNNER_TEMP/trace.vsix"
+      - name: Download the pinned VS Code build
+        env:
+          VSCODE_VERSION: ${{ matrix.vscode }}
+        run: |
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 180 \
+            --retry 2 -fsSL "https://update.code.visualstudio.com/$VSCODE_VERSION/linux-x64/stable" -o "$RUNNER_TEMP/vscode.tar.gz"
+          tar -xzf "$RUNNER_TEMP/vscode.tar.gz" -C "$RUNNER_TEMP"
+          version=$("$RUNNER_TEMP/VSCode-linux-x64/code" --version)
+          test "$(head -n 1 <<< "$version")" = "$VSCODE_VERSION"
+      - name: Exercise the packaged extension in VS Code
+        run: xvfb-run -a npm run test:host -- "$RUNNER_TEMP/VSCode-linux-x64/code" "$RUNNER_TEMP/trace.vsix"

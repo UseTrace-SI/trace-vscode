@@ -2,11 +2,14 @@ import { TraceCLI } from './cli';
 
 export interface WhyResult {
   found: boolean;
+  step?: number;
+  confidence?: string;
   sessionId?: string;
   turnId?: string;
   agent?: string;
   timestamp?: number;
   prompt?: string;
+  imported?: ImportedAttribution;
 }
 
 export interface Session {
@@ -33,6 +36,7 @@ export interface TraceStatus {
 
 export interface Turn {
   id: string;
+  step?: number;
   prompt: string;
   toolCalls: number;
   startedAt: number;
@@ -89,40 +93,62 @@ export interface Repository {
   status?: TraceStatus;
 }
 
-export interface ReviewFinding {
-  file: string;
-  startLine: number;
-  endLine: number;
-  severity: string;
-  title: string;
-  detail: string;
-}
-
-export interface LineProvenance {
-  line: number;
+interface RecordedLine {
   agent: string;
   sessionId: string;
   timestamp: number;
+  step: number;
+  confidence: string;
+  imported?: never;
+}
+
+interface ImportedAttribution {
+  contributor: 'ai' | 'human';
+  commit: string;
+  path: string;
+  line: number;
+  tool?: string;
+  model?: string;
+}
+
+export type LineProvenance = { line: number } & (RecordedLine | { imported: ImportedAttribution });
+
+function importedAttribution(result: any): ImportedAttribution | undefined {
+  const note = result?.imported;
+  const text = (value: unknown, limit: number): value is string =>
+    typeof value === 'string' && value.length > 0 && value.length <= limit && !/[\p{Cc}\p{Cf}]/u.test(value);
+  if ((result?.agent !== 'unknown' && result?.agent !== 'baseline') || result.step || note?.source !== 'git-ai' ||
+      (note.contributor !== 'ai' && note.contributor !== 'human') ||
+      typeof note.commit !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(note.commit) ||
+      !Number.isSafeInteger(note.line) || note.line < 1 || !text(note.path, 4096) || note.path.includes('\\') ||
+      note.path.split('/').some((part: string) => !part || part === '.' || part === '..')) return;
+  return { contributor: note.contributor, commit: note.commit, path: note.path, line: note.line,
+    tool: text(note.tool, 250) ? note.tool : undefined, model: text(note.model, 250) ? note.model : undefined };
+}
+
+export function importedAttributionDetails(note: ImportedAttribution): string {
+  return ['Git AI note', note.contributor === 'human' ? 'human' : 'AI', note.tool, note.model,
+    `${note.path}:${note.line} at ${note.commit.slice(0, 12)}`].filter(Boolean).join(' · ');
 }
 
 export class TraceProvider {
   private cli: TraceCLI;
-  private cache = new Map<string, { expires: number; data: LineProvenance[] }>();
 
   constructor(cli: TraceCLI) {
     this.cli = cli;
   }
 
-  async why(file: string, line: number): Promise<WhyResult> {
+  async why(file: string, line: number, includeImported = false): Promise<WhyResult> {
     try {
-      const result = await this.cli.why(file, line);
+      const result = await this.cli.why(file, line, includeImported);
       return {
-        found: Boolean(result.found),
-        sessionId: result.session_id,
-        turnId: result.turn_id,
-        agent: result.agent,
-        timestamp: result.timestamp,
-        prompt: result.prompt,
+        found: Boolean(result?.step && result.confidence !== 'uncertain'),
+        step: result?.step,
+        confidence: result?.confidence,
+        agent: result?.agent,
+        timestamp: result?.time,
+        prompt: result?.prompt,
+        imported: includeImported ? importedAttribution(result) : undefined,
       };
     } catch {
       return { found: false };
@@ -187,6 +213,7 @@ export class TraceProvider {
       const raw = await this.cli.turns(sessionId);
       return raw.map((t: any) => ({
         id: t.id,
+        step: t.step,
         prompt: t.prompt || '',
         toolCalls: t.tool_calls || 0,
         startedAt: t.started_at || 0,
@@ -357,40 +384,24 @@ export class TraceProvider {
     return this.repositories();
   }
 
-  async reviewFindings(): Promise<ReviewFinding[]> {
+  async fileProvenance(file: string, includeImported = false): Promise<LineProvenance[]> {
     try {
-      const raw = await this.cli.reviewFindings();
-      return raw.map((f: any) => ({
-        file: f.file || '',
-        startLine: f.start_line || 0,
-        endLine: f.end_line || 0,
-        severity: f.severity || 'info',
-        title: f.title || '',
-        detail: f.detail || '',
-      }));
+      const lines = await this.cli.blame(file, includeImported);
+      return lines.flatMap((line): LineProvenance[] => {
+        if (!Number.isSafeInteger(line?.line) || line.line < 1) return [];
+        if (line.step > 0 && line.agent && line.confidence !== 'uncertain') {
+          return [{ line: line.line, agent: line.agent, sessionId: line.session_id || '',
+            timestamp: line.time || 0, step: line.step, confidence: line.confidence }];
+        }
+        const imported = includeImported ? importedAttribution(line) : undefined;
+        return imported ? [{ line: line.line, imported }] : [];
+      });
     } catch {
       return [];
     }
   }
 
-  async fileProvenance(file: string): Promise<LineProvenance[]> {
-    const cacheKey = file;
-    const cached = this.cache.get(cacheKey);
-    if (cached && cached.expires > Date.now()) return cached.data;
-
-    try {
-      const output = await this.cli.exec(['why', '--json', '--file', file]);
-      const parsed = JSON.parse(output);
-      const lines: LineProvenance[] = (parsed.lines || []).map((l: any) => ({
-        line: l.line,
-        agent: l.agent || 'unknown',
-        sessionId: l.session_id || '',
-        timestamp: l.timestamp || 0,
-      }));
-      this.cache.set(cacheKey, { expires: Date.now() + 30000, data: lines });
-      return lines;
-    } catch {
-      return [];
-    }
+  previewRestore(step: number): Promise<string[]> {
+    return this.cli.previewRestore(step);
   }
 }

@@ -28,14 +28,28 @@
     "onCommand:trace.checkStaleFacts",
     "onCommand:trace.dashboard",
     "onCommand:trace.reviewFindings",
+    "onCommand:trace.reviewPreview",
+    "onCommand:trace.reviewPreviewGitHub",
+    "onCommand:trace.reviewPreviewGitHubURL",
+    "onCommand:trace.reviewPreviewFollowUp",
+    "onCommand:trace.reviewPreviewSource",
+    "onCommand:trace.reviewPublicationPreview",
+    "onCommand:trace.reviewPublicationConfirm",
     "onCommand:trace.sessionHistory",
     "onCommand:trace.transcriptTimeline",
     "onCommand:trace.turnView",
+    "onCommand:trace.undoRewind",
     "onCommand:trace.why",
     "onView:trace.repositories",
     "workspaceContains:.trace"
   ],
   "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Trace runs local CLI commands in the selected workspace."
+    }
+  },
   "contributes": {
     "commands": [
       {
@@ -51,6 +65,44 @@
         "title": "Trace: Show Review Findings"
       },
       {
+        "command": "trace.reviewPreview",
+        "title": "Trace: Preview Pull Request Review"
+      },
+      {
+        "command": "trace.reviewPreviewGitHub",
+        "title": "Trace: Preview GitHub Pull Request from JSON"
+      },
+      {
+        "command": "trace.reviewPreviewGitHubURL",
+        "title": "Trace: Preview GitHub Pull Request from URL"
+      },
+      {
+        "command": "trace.reviewPreviewFollowUp",
+        "title": "Trace: Preview GitHub Pull Request Follow-up"
+      },
+      {
+        "command": "trace.reviewPreviewJump",
+        "title": "Trace: Jump to Review Section",
+        "icon": "$(list-tree)",
+        "enablement": "resourceScheme == trace-review-preview"
+      },
+      {
+        "command": "trace.reviewPreviewSource",
+        "title": "Trace: Open Review Evidence Source",
+        "icon": "$(file-code)",
+        "enablement": "resourceScheme == trace-review-preview"
+      },
+      {
+        "command": "trace.reviewPublicationPreview",
+        "title": "Trace: Preview GitHub Review Publication"
+      },
+      {
+        "command": "trace.reviewPublicationConfirm",
+        "title": "Trace: Publish GitHub Review",
+        "icon": "$(cloud-upload)",
+        "enablement": "resourceScheme == trace-review-publication"
+      },
+      {
         "command": "trace.transcriptTimeline",
         "title": "Trace: Open Transcript Timeline"
       },
@@ -63,30 +115,48 @@
         "title": "Trace: Show Checkpoint/Turn View"
       },
       {
+        "command": "trace.undoRewind",
+        "title": "Trace: Undo Rewind"
+      },
+      {
         "command": "trace.dashboard",
         "title": "Trace: Open Dashboard"
       },
       {
-        "command": "trace.cloneRepository",
-        "title": "Trace: Clone Repository (placeholder)"
+        "command": "trace.refreshRepositories",
+        "title": "Trace: Refresh Repositories"
       },
       {
         "command": "trace.checkStaleFacts",
         "title": "Trace: Check Stale Decisions & Memory Poisoning"
       }
     ],
+    "menus": {
+      "editor/title": [
+        { "command": "trace.reviewPreviewJump", "when": "resourceScheme == trace-review-preview", "group": "navigation" },
+        { "command": "trace.reviewPreviewSource", "when": "resourceScheme == trace-review-preview", "group": "navigation" },
+        { "command": "trace.reviewPublicationConfirm", "when": "resourceScheme == trace-review-publication", "group": "navigation" }
+      ]
+    },
     "configuration": {
       "title": "Trace",
       "properties": {
         "trace.cliPath": {
           "type": "string",
           "default": "trace",
+          "restricted": true,
           "description": "Path to the trace CLI binary"
         },
         "trace.autoDecorate": {
           "type": "boolean",
           "default": true,
           "description": "Automatically show provenance decorations on open files"
+        },
+        "trace.showImportedAttribution": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "Show matching authorship from imported Git AI notes in line hovers and Trace: Why."
         },
         "trace.decorationStyle": {
           "type": "string",
@@ -121,10 +191,13 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
+    "typecheck": "tsc --noEmit -p ./",
     "watch": "tsc -watch -p ./",
-    "lint": "eslint src/",
-    "package": "vsce package",
-    "test": "node --experimental-vm-modules node_modules/vitest/vitest.mjs run"
+    "lint": "npm run typecheck",
+    "vscode:prepublish": "npm run compile",
+    "package": "npm exec --yes --package=@vscode/vsce@4.1.0 -- vsce package --no-dependencies",
+    "test": "node --experimental-vm-modules node_modules/vitest/vitest.mjs run",
+    "test:host": "node test/run-host.cjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.10",

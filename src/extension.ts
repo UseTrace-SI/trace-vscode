@@ -1,9 +1,19 @@
 import * as vscode from 'vscode';
+import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { TraceProvider } from './provider';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import { importedAttributionDetails, TraceProvider } from './provider';
 import { TraceCLI } from './cli';
 import { ProvenanceDecorator } from './decorator';
+import { parseReviewReport } from './review';
+import { registerReviewFindingActions } from './reviewFindings';
+import { registerReviewPreview } from './reviewPreview';
+import { registerReviewPublication } from './reviewPublication';
+import { undoRewind } from './rewindUndo';
+
+const execFileAsync = promisify(execFile);
 
 let decorator: ProvenanceDecorator | undefined;
 let diagnosticCollection: vscode.DiagnosticCollection | undefined;
@@ -12,7 +22,9 @@ let statusBarItem: vscode.StatusBarItem | undefined;
 let statusInterval: ReturnType<typeof setInterval> | undefined;
 
 let transcriptPanel: vscode.WebviewPanel | undefined;
+let transcriptProvider: TraceProvider | undefined;
 let checkpointPanel: vscode.WebviewPanel | undefined;
+let checkpointContext: { provider: TraceProvider; step: number } | undefined;
 let dashboardPanel: vscode.WebviewPanel | undefined;
 
 function scheduleDecorate(editor: vscode.TextEditor) {
@@ -74,13 +86,18 @@ class RepositoriesTreeProvider implements vscode.TreeDataProvider<vscode.TreeIte
   }
 }
 
+function webviewNonce(): string {
+  return randomBytes(16).toString('base64');
+}
+
 function transcriptHtml(sessionId: string, messages: any[]): string {
   const data = safeJson({ sessionId, messages });
+  const nonce = webviewNonce();
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
 body { font-family: system-ui, sans-serif; margin: 1rem; background: #111; color: #eee; }
 h1 { color: #7cf; }
@@ -99,10 +116,12 @@ h1 { color: #7cf; }
 </style>
 </head>
 <body>
-<h1>Transcript: ${sessionId}</h1>
+<h1 id="title">Transcript</h1>
 <div id="timeline"></div>
-<script>
+<script nonce="${nonce}">
 const data = ${data};
+const api = acquireVsCodeApi();
+document.getElementById('title').textContent = 'Transcript · ' + data.sessionId;
 const timeline = document.getElementById('timeline');
 for (const m of (data.messages || [])) {
   const role = (m.role || 'assistant').toLowerCase();
@@ -122,10 +141,10 @@ for (const m of (data.messages || [])) {
   meta.textContent = (m.at ? new Date(m.at).toLocaleString() : '') + (m.step ? ' · step ' + m.step : '');
   el.appendChild(meta);
   if (m.step) {
-    el.style.cursor = 'pointer';
-    el.addEventListener('click', () => {
-      if (window.acquireVsCodeApi) {}
-    });
+    const button = document.createElement('button');
+    button.textContent = 'Open checkpoint ' + m.step;
+    button.addEventListener('click', () => api.postMessage({ type: 'selectTurn', step: m.step }));
+    el.appendChild(button);
   }
   timeline.appendChild(el);
 }
@@ -141,11 +160,12 @@ if (!(data.messages || []).length) {
 
 function checkpointHtml(checkpoint: any): string {
   const data = safeJson(checkpoint);
+  const nonce = webviewNonce();
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
 body { font-family: system-ui, sans-serif; margin: 1rem; background: #111; color: #eee; }
 h1 { color: #7cf; }
@@ -157,9 +177,37 @@ ul { padding-left: 1.25rem; }
 </head>
 <body>
 <h1>Checkpoint / Turn View</h1>
+<button type="button" id="preview">Preview restore</button>
+<div id="restore" role="status" aria-live="polite"></div>
 <div id="content"></div>
-<script>
+<script nonce="${nonce}">
 const cp = ${data};
+const preview = document.getElementById('preview');
+const status = document.getElementById('restore');
+const api = acquireVsCodeApi();
+preview.addEventListener('click', () => {
+  preview.disabled = true;
+  status.textContent = 'Checking files…';
+  api.postMessage({ type: 'previewRestore', step: cp.step });
+});
+window.addEventListener('message', ({ data }) => {
+  if (data?.type !== 'restorePreview' || data.step !== cp.step) return;
+  preview.disabled = false;
+  if (data.error) {
+    status.textContent = data.error;
+    return;
+  }
+  status.textContent = data.files.length ? 'Files that would change' : 'The working tree already matches this checkpoint.';
+  if (data.files.length) {
+    const list = document.createElement('ul');
+    for (const file of data.files) {
+      const item = document.createElement('li');
+      item.textContent = file;
+      list.appendChild(item);
+    }
+    status.appendChild(list);
+  }
+});
 const c = document.getElementById('content');
 function add(label, value) {
   const d = document.createElement('div');
@@ -204,11 +252,12 @@ if (cp.diff) {
 
 function dashboardHtml(stats: any): string {
   const data = safeJson(stats);
+  const nonce = webviewNonce();
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
 body { font-family: system-ui, sans-serif; margin: 1rem; background: #111; color: #eee; }
 h1 { color: #7cf; }
@@ -222,14 +271,17 @@ ul { padding-left: 1.25rem; }
 <div id="stats"></div>
 <h2>Per-agent sessions</h2>
 <ul id="agents"></ul>
-<script>
+<script nonce="${nonce}">
 const s = ${data};
 const stats = document.getElementById('stats');
 const keys = ['sessions','turns','keyframes','ops','messages','commits','storageBytes','tokensIn','tokensOut'];
 for (const k of keys) {
   const el = document.createElement('div');
   el.className = 'stat';
-  el.innerHTML = '<span class="k">' + k + '</span>: ' + (s[k] != null ? s[k] : 0);
+  const label = document.createElement('span');
+  label.className = 'k';
+  label.textContent = k;
+  el.append(label, ': ' + (s[k] ?? 0));
   stats.appendChild(el);
 }
 const agents = document.getElementById('agents');
@@ -265,27 +317,47 @@ async function openTranscriptTimeline(context: vscode.ExtensionContext, provider
     if (!picked) return;
     sessionId = picked.session.id;
   }
+  const messages = await provider.messages(sessionId, undefined, 200);
+  transcriptProvider = provider;
   if (!transcriptPanel) {
     transcriptPanel = makeWebviewPanel('trace.transcriptTimeline', 'Trace Transcript Timeline');
-    transcriptPanel.onDidDispose(() => { transcriptPanel = undefined; });
+    transcriptPanel.onDidDispose(() => {
+      transcriptPanel = undefined;
+      transcriptProvider = undefined;
+    });
     transcriptPanel.webview.onDidReceiveMessage(async (msg: any) => {
-      if (msg?.type === 'selectTurn' && msg.step) {
-        await openCheckpointPanel(context, provider, Number(msg.step));
+      if (msg?.type === 'selectTurn' && Number.isSafeInteger(msg.step) && msg.step > 0 && transcriptProvider) {
+        await openCheckpointPanel(context, transcriptProvider, msg.step);
       }
     });
   }
   transcriptPanel.reveal();
-  const messages = await provider.messages(sessionId!);
-  transcriptPanel.webview.html = transcriptHtml(sessionId!, messages);
+  transcriptPanel.webview.html = transcriptHtml(sessionId, messages);
 }
 
 async function openCheckpointPanel(context: vscode.ExtensionContext, provider: TraceProvider, step: number) {
+  const checkpoint = await provider.show(step);
+  checkpointContext = { provider, step };
   if (!checkpointPanel) {
     checkpointPanel = makeWebviewPanel('trace.checkpointView', 'Trace Checkpoint / Turn View');
-    checkpointPanel.onDidDispose(() => { checkpointPanel = undefined; });
+    const panel = checkpointPanel;
+    panel.onDidDispose(() => {
+      checkpointPanel = undefined;
+      checkpointContext = undefined;
+    });
+    panel.webview.onDidReceiveMessage(async msg => {
+      const active = checkpointContext;
+      if (!active || msg?.type !== 'previewRestore' || msg.step !== active.step) return;
+      const result = { type: 'restorePreview', step: active.step };
+      try {
+        const files = await active.provider.previewRestore(active.step);
+        if (checkpointContext === active) await panel.webview.postMessage({ ...result, files });
+      } catch (error) {
+        if (checkpointContext === active) await panel.webview.postMessage({ ...result, error: String(error) });
+      }
+    });
   }
   checkpointPanel.reveal();
-  const checkpoint = await provider.show(step);
   checkpointPanel.webview.html = checkpointHtml(checkpoint);
 }
 
@@ -294,17 +366,26 @@ async function openDashboard(context: vscode.ExtensionContext, provider: TracePr
     dashboardPanel = makeWebviewPanel('trace.dashboard', 'Trace Dashboard');
     dashboardPanel.onDidDispose(() => { dashboardPanel = undefined; });
   }
-  dashboardPanel.reveal();
+  const panel = dashboardPanel;
+  panel.reveal();
   const stats = await provider.stats();
-  dashboardPanel.webview.html = dashboardHtml(stats);
+  if (dashboardPanel === panel) {
+    panel.webview.html = dashboardHtml(stats);
+  }
 }
 
 export function activate(context: vscode.ExtensionContext) {
   const cli = new TraceCLI();
+  context.subscriptions.push(registerReviewPreview(cli));
+  context.subscriptions.push(registerReviewPublication(cli));
   const provider = new TraceProvider(cli);
   decorator = new ProvenanceDecorator(provider);
+  context.subscriptions.push(decorator);
   diagnosticCollection = vscode.languages.createDiagnosticCollection('trace-review');
   context.subscriptions.push(diagnosticCollection);
+  const reviewFindingActions = registerReviewFindingActions(cli, (repo, step) =>
+    openCheckpointPanel(context, new TraceProvider(new TraceCLI(repo)), step));
+  context.subscriptions.push(reviewFindingActions);
 
   statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   statusBarItem.name = 'Trace';
@@ -354,12 +435,25 @@ export function activate(context: vscode.ExtensionContext) {
       if (e.affectsConfiguration('trace.showStatusBar') || e.affectsConfiguration('trace.autoRefresh')) {
         updateStatusBar();
       }
+      if (e.affectsConfiguration('trace.decorationStyle')) {
+        decorator?.reset();
+      }
+      if (e.affectsConfiguration('trace.autoDecorate') || e.affectsConfiguration('trace.decorationStyle') ||
+          e.affectsConfiguration('trace.showImportedAttribution')) {
+        for (const editor of vscode.window.visibleTextEditors) {
+          void decorator?.decorate(editor);
+        }
+      }
     })
   );
 
   const reposProvider = new RepositoriesTreeProvider(cli);
-  vscode.window.registerTreeDataProvider('trace.repositories', reposProvider);
-  context.subscriptions.push(vscode.commands.registerCommand('trace.refreshRepositories', () => reposProvider.refresh()));
+  context.subscriptions.push(
+    vscode.window.registerTreeDataProvider('trace.repositories', reposProvider),
+    vscode.commands.registerCommand('trace.refreshRepositories', () => reposProvider.refresh())
+  );
+  const rewindOutput = vscode.window.createOutputChannel('Trace Rewind');
+  context.subscriptions.push(rewindOutput, vscode.commands.registerCommand('trace.undoRewind', () => undoRewind(cli, rewindOutput)));
 
   // Onboarding
   const hasTrace = (vscode.workspace.workspaceFolders || []).some(f => {
@@ -374,10 +468,15 @@ export function activate(context: vscode.ExtensionContext) {
         'Open docs'
       ).then(choice => {
         if (choice === 'Run trace init') {
+          if (!vscode.workspace.isTrusted) {
+            void vscode.window.showErrorMessage('Trace requires a trusted workspace.');
+            return;
+          }
           const terminal = vscode.window.createTerminal('Trace Init');
           terminal.show();
           const cliPath = vscode.workspace.getConfiguration('trace').get('cliPath', 'trace');
-          terminal.sendText(`${cliPath} init`);
+          const quotedCli = `'${cliPath.replace(/'/g, `'\\''`)}'`;
+          terminal.sendText(`${quotedCli} init`);
         } else if (choice === 'Open docs') {
           vscode.env.openExternal(vscode.Uri.parse('https://usetrace.si/docs'));
         }
@@ -391,13 +490,27 @@ export function activate(context: vscode.ExtensionContext) {
       const editor = vscode.window.activeTextEditor;
       if (!editor) return;
       const line = editor.selection.active.line + 1;
-      const file = vscode.workspace.asRelativePath(editor.document.uri);
+      if (editor.document.uri.scheme !== 'file' || editor.document.isDirty) {
+        vscode.window.showInformationMessage('Save the file before looking up Trace provenance.');
+        return;
+      }
+      const file = editor.document.uri.fsPath;
+      const version = editor.document.version;
+      const imported = vscode.workspace.getConfiguration('trace', editor.document.uri).get('showImportedAttribution', false);
       try {
-        const result = await provider.why(file, line);
+        const result = await provider.why(file, line, imported);
+        if (vscode.window.activeTextEditor !== editor || editor.document.isDirty || editor.document.version !== version) return;
         if (result.found) {
-          vscode.window.showInformationMessage(
-            `Line ${line}: written by ${result.agent} in session ${result.sessionId?.slice(0, 8)} (${result.prompt?.slice(0, 100)})`
+          const choice = await vscode.window.showInformationMessage(
+            `Line ${line} · ${result.agent} · checkpoint ${result.step} · ${result.confidence}` +
+              (result.prompt ? ` · ${result.prompt.slice(0, 100)}` : ''),
+            'Open checkpoint'
           );
+          if (choice === 'Open checkpoint' && result.step) {
+            await openCheckpointPanel(context, new TraceProvider(new TraceCLI(path.dirname(file))), result.step);
+          }
+        } else if (result.imported) {
+          vscode.window.showInformationMessage(`Line ${line} · ${importedAttributionDetails(result.imported)}`);
         } else {
           vscode.window.showInformationMessage(`Line ${line}: no trace provenance found`);
         }
@@ -408,7 +521,9 @@ export function activate(context: vscode.ExtensionContext) {
 
     vscode.commands.registerCommand('trace.sessionHistory', async () => {
       try {
-        const sessions = await provider.sessions();
+        const status = await cli.status();
+        const scoped = new TraceProvider(new TraceCLI(status.repo));
+        const sessions = await scoped.sessions();
         if (!sessions.length) {
           vscode.window.showInformationMessage('No trace sessions found');
           return;
@@ -421,7 +536,7 @@ export function activate(context: vscode.ExtensionContext) {
         }));
         const picked = await vscode.window.showQuickPick(items, { title: 'Trace Sessions' });
         if (picked) {
-          const turns = await provider.turns(picked.session.id);
+          const turns = await scoped.turns(picked.session.id);
           const doc = await vscode.workspace.openTextDocument({
             content: turns.map((t, i) =>
               `Turn ${i + 1}: ${t.prompt.slice(0, 200)}${t.toolCalls ? ` (${t.toolCalls} tool calls)` : ''}`
@@ -437,29 +552,41 @@ export function activate(context: vscode.ExtensionContext) {
 
     vscode.commands.registerCommand('trace.reviewFindings', async () => {
       try {
-        const findings = await provider.reviewFindings();
-        if (!findings.length) {
-          vscode.window.showInformationMessage('No review findings');
-          return;
+        const status = await cli.status();
+        const folder = vscode.Uri.file(status.repo);
+        const [reportUri] = await vscode.window.showOpenDialog({
+          title: 'Select a structured Trace review report',
+          canSelectMany: false,
+          filters: { 'Trace review JSON': ['json'] },
+        }) ?? [];
+        if (!reportUri) return;
+        if ((await vscode.workspace.fs.stat(reportUri)).size > 2 * 1024 * 1024) throw new Error('Trace review report exceeds 2 MiB.');
+        const { head, findings } = parseReviewReport(Buffer.from(await vscode.workspace.fs.readFile(reportUri)).toString('utf8'));
+        const changed = new Set<string>();
+        if (head) {
+          const options = { cwd: status.repo, timeout: 5000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } };
+          const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], options);
+          if (stdout.trim() !== head) throw new Error('Open the report’s head revision before loading its findings.');
+          const diff = await execFileAsync('git', ['-c', 'core.fsmonitor=false', 'diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', 'HEAD', '--'], options);
+          for (const file of diff.stdout.split('\0')) changed.add(file);
         }
         diagnosticCollection!.clear();
-        const wsFolder = vscode.workspace.workspaceFolders?.[0]?.uri;
+        reviewFindingActions.clear();
         const byFile = new Map<string, vscode.Diagnostic[]>();
         for (const f of findings) {
-          const uri = wsFolder
-            ? vscode.Uri.joinPath(wsFolder, f.file)
-            : vscode.Uri.file(f.file);
-          const range = new vscode.Range(
-            Math.max(0, f.startLine - 1), 0,
-            Math.max(0, (f.endLine || f.startLine) - 1), 999
-          );
+          const uri = vscode.Uri.joinPath(folder, f.file);
+          if (changed.has(f.file) || vscode.workspace.textDocuments.some(doc => doc.uri.toString() === uri.toString() && doc.isDirty)) continue;
+          const range = new vscode.Range(f.startLine - 1, 0, f.endLine - 1, 999);
           const severity = f.severity === 'critical' || f.severity === 'high'
             ? vscode.DiagnosticSeverity.Error
             : f.severity === 'medium'
             ? vscode.DiagnosticSeverity.Warning
             : vscode.DiagnosticSeverity.Information;
-          const diag = new vscode.Diagnostic(range, `[Trace] ${f.title}`, severity);
+          const rawMsg = f.detail ? `${f.title}\n${f.detail}` : f.title;
+          const cleanMsg = rawMsg.replace(/[\p{Cc}\p{Cf}]/gu, char => char === '\n' ? '\n' : ' ');
+          const diag = new vscode.Diagnostic(range, cleanMsg, severity);
           diag.source = 'trace-review';
+          if (head) reviewFindingActions.attach(diag, uri, status.repo, head, f.file, f.startLine);
           const key = uri.toString();
           const existing = byFile.get(key) || [];
           existing.push(diag);
@@ -468,7 +595,8 @@ export function activate(context: vscode.ExtensionContext) {
         for (const [uriStr, diags] of byFile) {
           diagnosticCollection!.set(vscode.Uri.parse(uriStr), diags);
         }
-        vscode.window.showInformationMessage(`${findings.length} review findings loaded as diagnostics`);
+        const count = [...byFile.values()].reduce((total, diagnostics) => total + diagnostics.length, 0);
+        vscode.window.showInformationMessage(`${count} review findings loaded` + (count < findings.length ? ` · ${findings.length - count} changed-file findings skipped` : ''));
       } catch (err: any) {
         vscode.window.showErrorMessage(`Trace: ${err.message}`);
       }
@@ -476,7 +604,8 @@ export function activate(context: vscode.ExtensionContext) {
 
     vscode.commands.registerCommand('trace.transcriptTimeline', async (sessionId?: string) => {
       try {
-        await openTranscriptTimeline(context, provider, sessionId);
+        const status = await cli.status();
+        await openTranscriptTimeline(context, new TraceProvider(new TraceCLI(status.repo)), sessionId);
       } catch (err: any) {
         vscode.window.showErrorMessage(`Trace: ${err.message}`);
       }
@@ -491,7 +620,9 @@ export function activate(context: vscode.ExtensionContext) {
           s = Number(input);
         }
         if (Number.isNaN(s)) return;
-        await openCheckpointPanel(context, provider, s as number);
+        if (!Number.isSafeInteger(s) || s < 1) return;
+        const status = await cli.status();
+        await openCheckpointPanel(context, new TraceProvider(new TraceCLI(status.repo)), s);
       } catch (err: any) {
         vscode.window.showErrorMessage(`Trace: ${err.message}`);
       }
@@ -506,7 +637,9 @@ export function activate(context: vscode.ExtensionContext) {
           s = Number(input);
         }
         if (Number.isNaN(s)) return;
-        await openCheckpointPanel(context, provider, s as number);
+        if (!Number.isSafeInteger(s) || s < 1) return;
+        const status = await cli.status();
+        await openCheckpointPanel(context, new TraceProvider(new TraceCLI(status.repo)), s);
       } catch (err: any) {
         vscode.window.showErrorMessage(`Trace: ${err.message}`);
       }
@@ -520,17 +653,12 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }),
 
-    vscode.commands.registerCommand('trace.cloneRepository', async () => {
-      const url = await vscode.window.showInputBox({ prompt: 'Repository URL to clone (placeholder)' });
-      if (url) {
-        vscode.window.showInformationMessage(`Clone placeholder: would clone ${url}`);
-      }
-    }),
-
     vscode.commands.registerCommand('trace.checkStaleFacts', async () => {
       try {
-        const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const cwd = await cli.chooseWorkspacePath('Select the workspace folder to check stale decisions');
+        if (!cwd) return;
         const report = await cli.checkStaleFacts(cwd);
+        if (!report) return;
         const stale = report?.stale_missing ?? 0;
         const poisoned = report?.poisoned ?? 0;
         const verified = report?.verified ?? 0;
@@ -555,8 +683,12 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeTextDocument(event => {
       const editor = vscode.window.activeTextEditor;
       if (editor && editor.document === event.document) {
-        scheduleDecorate(editor);
+        void decorator?.decorate(editor);
       }
+    }),
+    vscode.workspace.onDidSaveTextDocument(document => {
+      const editor = vscode.window.activeTextEditor;
+      if (editor?.document === document) scheduleDecorate(editor);
     })
   );
 
