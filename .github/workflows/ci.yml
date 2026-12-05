@@ -41,7 +41,7 @@ jobs:
             sudo chown root:root "$RUNNER_TEMP/VSCode-linux-x64/chrome-sandbox"
             sudo chmod 4755 "$RUNNER_TEMP/VSCode-linux-x64/chrome-sandbox"
           fi
-          version=$(xvfb-run -a "$RUNNER_TEMP/VSCode-linux-x64/code" --version)
+          version=$("$RUNNER_TEMP/VSCode-linux-x64/bin/code" --version)
           test "$(head -n 1 <<< "$version")" = "$VSCODE_VERSION"
       - name: Exercise the packaged extension in VS Code
         run: xvfb-run -a npm run test:host -- "$RUNNER_TEMP/VSCode-linux-x64/code" "$RUNNER_TEMP/trace.vsix"
