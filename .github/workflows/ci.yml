@@ -37,6 +37,10 @@ jobs:
           curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 180 \
             --retry 2 -fsSL "https://update.code.visualstudio.com/$VSCODE_VERSION/linux-x64/stable" -o "$RUNNER_TEMP/vscode.tar.gz"
           tar -xzf "$RUNNER_TEMP/vscode.tar.gz" -C "$RUNNER_TEMP"
+          if [ -f "$RUNNER_TEMP/VSCode-linux-x64/chrome-sandbox" ]; then
+            sudo chown root:root "$RUNNER_TEMP/VSCode-linux-x64/chrome-sandbox"
+            sudo chmod 4755 "$RUNNER_TEMP/VSCode-linux-x64/chrome-sandbox"
+          fi
           version=$("$RUNNER_TEMP/VSCode-linux-x64/code" --version)
           test "$(head -n 1 <<< "$version")" = "$VSCODE_VERSION"
       - name: Exercise the packaged extension in VS Code
