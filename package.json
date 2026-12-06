@@ -132,9 +132,21 @@
     ],
     "menus": {
       "editor/title": [
-        { "command": "trace.reviewPreviewJump", "when": "resourceScheme == trace-review-preview", "group": "navigation" },
-        { "command": "trace.reviewPreviewSource", "when": "resourceScheme == trace-review-preview", "group": "navigation" },
-        { "command": "trace.reviewPublicationConfirm", "when": "resourceScheme == trace-review-publication", "group": "navigation" }
+        {
+          "command": "trace.reviewPreviewJump",
+          "when": "resourceScheme == trace-review-preview",
+          "group": "navigation"
+        },
+        {
+          "command": "trace.reviewPreviewSource",
+          "when": "resourceScheme == trace-review-preview",
+          "group": "navigation"
+        },
+        {
+          "command": "trace.reviewPublicationConfirm",
+          "when": "resourceScheme == trace-review-publication",
+          "group": "navigation"
+        }
       ]
     },
     "configuration": {
@@ -208,16 +220,19 @@
     "compile": "tsc -p ./",
     "typecheck": "tsc --noEmit -p ./",
     "watch": "tsc -watch -p ./",
-    "lint": "npm run typecheck",
+    "lint": "npm run typecheck && eslint .",
     "vscode:prepublish": "npm run compile",
     "package": "npm exec --yes --package=@vscode/vsce@4.1.0 -- vsce package --no-dependencies",
     "test": "node --experimental-vm-modules node_modules/vitest/vitest.mjs run",
     "test:host": "node test/run-host.cjs"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.10",
     "@types/vscode": "^1.85.0",
+    "eslint": "^10.16.0",
     "typescript": "~5.7.0",
+    "typescript-eslint": "^8.74.0",
     "vitest": "^5.0.0"
   }
 }

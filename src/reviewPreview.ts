@@ -51,12 +51,12 @@ async function previewWithFileSelection(cli: TraceCLI, options: ReviewPreviewOpt
       if (fileIDs?.length === 1) {
         const sections = await cli.listReviewSections(options, directory, fileIDs[0]);
         if (sections.fileID !== fileIDs[0] || !sameRevision(sections)) {
-          throw new Error('The pull request changed. Reopen the review to select a section.');
+          throw new Error('The pull request changed. Reopen the review to select a section.', { cause: error });
         }
         const choices = sections.sections.filter(part => part.patchBytes > 0).map(part => ({
           label: `Section ${part.range.number} of ${part.range.total}`, description: reviewSectionLabel(part.range), part,
         }));
-        if (!choices.length) throw new Error('This file has no text sections within the review limit.');
+        if (!choices.length) throw new Error('This file has no text sections within the review limit.', { cause: error });
         const result = await vscode.window.showQuickPick(choices, {
           title: `Choose a section of ${reviewDisplayPath(sections.path)}`,
           placeHolder: choices.length < sections.sections.length ? 'Some lines exceed the section limit.' : undefined,

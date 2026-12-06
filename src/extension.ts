@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { importedAttributionDetails, TraceProvider } from './provider';
+import { importedAttributionDetails, TraceProvider, type Checkpoint, type TraceMessage, type TraceStats } from './provider';
 import { resetCliCache, resolveTraceCli, setTraceLog, TraceCLI } from './cli';
 import { TraceCliError } from './errors';
 import { notifyBackgroundFailure, resetNotifications, showTraceError } from './feedback';
@@ -36,7 +36,7 @@ function scheduleDecorate(editor: vscode.TextEditor) {
   }, 500);
 }
 
-function safeJson(value: any): string {
+function safeJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c');
 }
 
@@ -92,7 +92,7 @@ function webviewNonce(): string {
   return randomBytes(16).toString('base64');
 }
 
-function transcriptHtml(sessionId: string, messages: any[]): string {
+function transcriptHtml(sessionId: string, messages: TraceMessage[]): string {
   const data = safeJson({ sessionId, messages });
   const nonce = webviewNonce();
   return `<!DOCTYPE html>
@@ -163,7 +163,7 @@ if (!(data.messages || []).length) {
 </html>`;
 }
 
-function checkpointHtml(checkpoint: any): string {
+function checkpointHtml(checkpoint: Checkpoint): string {
   const data = safeJson(checkpoint);
   const nonce = webviewNonce();
   return `<!DOCTYPE html>
@@ -258,7 +258,7 @@ if (cp.diff) {
 </html>`;
 }
 
-function dashboardHtml(stats: any): string {
+function dashboardHtml(stats: TraceStats): string {
   const data = safeJson(stats);
   const nonce = webviewNonce();
   return `<!DOCTYPE html>
@@ -336,9 +336,10 @@ async function openTranscriptTimeline(context: vscode.ExtensionContext, provider
       transcriptPanel = undefined;
       transcriptProvider = undefined;
     });
-    transcriptPanel.webview.onDidReceiveMessage(async (msg: any) => {
-      if (msg?.type === 'selectTurn' && Number.isSafeInteger(msg.step) && msg.step > 0 && transcriptProvider) {
-        await openCheckpointPanel(context, transcriptProvider, msg.step);
+    transcriptPanel.webview.onDidReceiveMessage(async (msg: { type?: unknown; step?: unknown } | undefined) => {
+      const step = msg?.step;
+      if (msg?.type === 'selectTurn' && typeof step === 'number' && Number.isSafeInteger(step) && step > 0 && transcriptProvider) {
+        await openCheckpointPanel(context, transcriptProvider, step);
       }
     });
   }

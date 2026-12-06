@@ -282,7 +282,7 @@ export class TraceCLI {
     return JSON.parse(output);
   }
 
-  async log(limit?: number): Promise<any[]> {
+  async log(): Promise<any[]> {
     const output = await this.exec(['log', '--json']);
     const parsed = JSON.parse(output);
     return Array.isArray(parsed) ? parsed : [];
