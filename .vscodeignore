@@ -3,6 +3,11 @@
 .github/**
 src/**
 test/**
+scripts/**
+out/**/*.d.ts
 .gitignore
 tsconfig.json
+eslint.config.mjs
+cli-version.json
+CONTRIBUTING.md
 **/*.map

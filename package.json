@@ -5,9 +5,13 @@
   "version": "0.1.0",
   "publisher": "UseTrace",
   "license": "Apache-2.0",
+  "homepage": "https://usetrace.si",
   "repository": {
     "type": "git",
     "url": "https://github.com/UseTrace-SI/trace-vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/UseTrace-SI/trace-vscode/issues"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -222,7 +226,9 @@
     "watch": "tsc -watch -p ./",
     "lint": "npm run typecheck && eslint .",
     "vscode:prepublish": "npm run compile",
-    "package": "npm exec --yes --package=@vscode/vsce@4.1.0 -- vsce package --no-dependencies",
+    "package": "vsce package --no-dependencies",
+    "docs": "node scripts/readme-tables.mjs",
+    "docs:check": "node scripts/readme-tables.mjs --check",
     "test": "node --experimental-vm-modules node_modules/vitest/vitest.mjs run",
     "test:host": "node test/run-host.cjs"
   },
@@ -230,7 +236,9 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.10",
     "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "4.1.1",
     "eslint": "^10.16.0",
+    "ovsx": "1.4.0",
     "typescript": "~5.7.0",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.0.0"
