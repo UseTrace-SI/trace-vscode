@@ -11,7 +11,7 @@ const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const readmePath = join(root, 'README.md');
 const readme = readFileSync(readmePath, 'utf8');
 
-const cell = text => String(text).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+const cell = text => String(text).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 
 function commandsTable() {
   const rows = manifest.contributes.commands.map(({ command, title }) => `| ${cell(title)} | \`${command}\` |`);
