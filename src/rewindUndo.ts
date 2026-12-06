@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import * as vscode from 'vscode';
 import type { TraceCLI } from './cli';
+import { showTraceError } from './feedback';
 
 type RewindCLI = Pick<TraceCLI, 'chooseWorkspacePath' | 'exec'>;
 type RewindResult = {
@@ -88,6 +89,6 @@ export async function undoRewind(cli: RewindCLI, log: vscode.OutputChannel): Pro
     log.appendLine(`Saved safety step ${result.safety_step}`);
     await vscode.window.showInformationMessage(`Trace undid the rewind. New safety step ${result.safety_step}.`);
   } catch (err: unknown) {
-    await vscode.window.showErrorMessage(`Trace: ${err instanceof Error ? err.message : String(err)}`);
+    showTraceError(err);
   }
 }

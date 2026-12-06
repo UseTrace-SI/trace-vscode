@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { accessSync, chmodSync, constants, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } = require('node:fs');
+const { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 
@@ -32,6 +32,9 @@ try {
   cpSync(join(__dirname, 'host'), harness, { recursive: true });
   const { fixtureCLI, workspace } = require(join(harness, 'fixture.cjs')).createWorkspace(root);
   chmodSync(fixtureCLI, 0o700);
+  // trace.cliPath is machine scoped: VS Code reads it from user settings, never from the workspace.
+  mkdirSync(join(root, 'user-data', 'User'), { recursive: true });
+  writeFileSync(join(root, 'user-data', 'User', 'settings.json'), JSON.stringify({ 'trace.cliPath': fixtureCLI }));
   const result = spawnSync(executable, [workspace,
     '--extensionDevelopmentPath', extension, '--extensionTestsPath', join(harness, 'review.cjs'),
     '--user-data-dir', join(root, 'user-data'), '--extensions-dir', join(root, 'extensions'),

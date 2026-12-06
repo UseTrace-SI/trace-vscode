@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import type { TraceCLI } from './cli';
+import { showTraceError } from './feedback';
 
 const openTurn = 'trace.openReviewFindingTurn';
 
@@ -46,7 +47,7 @@ export function registerReviewFindingActions(cli: TraceCLI, openCheckpoint: (rep
         await openCheckpoint(anchor.repo, step);
       } catch (error) {
         if (reportGeneration === generation && vscode.workspace.isTrusted) {
-          vscode.window.showErrorMessage(`Trace: ${error instanceof Error ? error.message : String(error)}`);
+          showTraceError(error);
         }
       }
     }),

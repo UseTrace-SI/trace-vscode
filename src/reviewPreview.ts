@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { promisify } from 'util';
 import * as vscode from 'vscode';
 import type { TraceCLI } from './cli';
+import { showTraceError } from './feedback';
 import { decisionQueryError, decisionValidityError, normalizeReviewGitHubURL, renderReviewPreview, reviewDisplayPath, reviewRangeError, reviewRulesPathError, reviewSectionLabel,
   type ReviewCatalog, type ReviewPlan, type ReviewPreviewOptions, type ReviewPreviewSource, type ReviewSectionCatalog, type ReviewSourceRevision,
   type ReviewSourceTarget } from './review';
@@ -192,8 +193,7 @@ export function registerReviewPreview(cli: TraceCLI): vscode.Disposable {
         throw error;
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message.trim() : String(error);
-      void vscode.window.showErrorMessage(`Trace review preview: ${message}`);
+      showTraceError(error, 'Trace review preview');
     }
   };
   return vscode.Disposable.from(
@@ -250,8 +250,7 @@ export function registerReviewPreview(cli: TraceCLI): vscode.Disposable {
           throw error;
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message.trim() : String(error);
-        void vscode.window.showErrorMessage(`Trace review source: ${message}`);
+        showTraceError(error, 'Trace review source');
       }
     }),
     vscode.commands.registerCommand('trace.reviewPreview', () => openPreview('range')),

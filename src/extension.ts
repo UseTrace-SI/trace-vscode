@@ -5,7 +5,9 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { importedAttributionDetails, TraceProvider } from './provider';
-import { TraceCLI } from './cli';
+import { resetCliCache, resolveTraceCli, setTraceLog, TraceCLI } from './cli';
+import { TraceCliError } from './errors';
+import { notifyBackgroundFailure, resetNotifications, showTraceError } from './feedback';
 import { ProvenanceDecorator } from './decorator';
 import { parseReviewReport } from './review';
 import { registerReviewFindingActions } from './reviewFindings';
@@ -19,7 +21,7 @@ let decorator: ProvenanceDecorator | undefined;
 let diagnosticCollection: vscode.DiagnosticCollection | undefined;
 let decorateTimer: ReturnType<typeof setTimeout> | undefined;
 let statusBarItem: vscode.StatusBarItem | undefined;
-let statusInterval: ReturnType<typeof setInterval> | undefined;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 let transcriptPanel: vscode.WebviewPanel | undefined;
 let transcriptProvider: TraceProvider | undefined;
@@ -362,23 +364,97 @@ async function openCheckpointPanel(context: vscode.ExtensionContext, provider: T
 }
 
 async function openDashboard(context: vscode.ExtensionContext, provider: TraceProvider) {
+  const stats = await provider.stats();
   if (!dashboardPanel) {
     dashboardPanel = makeWebviewPanel('trace.dashboard', 'Trace Dashboard');
     dashboardPanel.onDidDispose(() => { dashboardPanel = undefined; });
   }
-  const panel = dashboardPanel;
-  panel.reveal();
-  const stats = await provider.stats();
-  if (dashboardPanel === panel) {
-    panel.webview.html = dashboardHtml(stats);
+  dashboardPanel.reveal();
+  dashboardPanel.webview.html = dashboardHtml(stats);
+}
+
+function hasTraceDirectory(folder: vscode.WorkspaceFolder): boolean {
+  if (folder.uri.scheme !== 'file') return false;
+  try { return fs.statSync(path.join(folder.uri.fsPath, '.trace')).isDirectory(); } catch { return false; }
+}
+
+async function runTraceInit(): Promise<void> {
+  if (!vscode.workspace.isTrusted) {
+    void vscode.window.showErrorMessage('Trace requires a trusted workspace.');
+    return;
+  }
+  const resolution = resolveTraceCli();
+  if (!('path' in resolution)) {
+    showTraceError(new TraceCliError(resolution.error, 'not-found'));
+    return;
+  }
+  const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file');
+  const candidates = folders.filter(folder => !hasTraceDirectory(folder));
+  let folder: vscode.WorkspaceFolder | undefined;
+  if (!folders.length) {
+    void vscode.window.showErrorMessage('Trace: Open a local Git repository in VS Code.');
+    return;
+  } else if (candidates.length === 1) {
+    folder = candidates[0];
+  } else {
+    const picked = await vscode.window.showQuickPick((candidates.length ? candidates : folders)
+      .map(f => ({ label: f.name, description: f.uri.fsPath, folder: f })), { title: 'Select the repository to initialize with Trace' });
+    folder = picked?.folder;
+  }
+  if (!folder) return;
+  // A process execution needs no shell quoting and works the same in every terminal profile.
+  const task = new vscode.Task({ type: 'trace', command: 'init' }, folder, 'init', 'trace',
+    new vscode.ProcessExecution(resolution.path, ['init'], { cwd: folder.uri.fsPath }));
+  task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, clear: true };
+  await vscode.tasks.executeTask(task);
+}
+
+async function setupCli(cli: TraceCLI, output: vscode.LogOutputChannel): Promise<void> {
+  const choose = 'Choose Executable…';
+  const install = 'Install Trace';
+  const showLog = 'Show Log';
+  resetCliCache();
+  const resolution = resolveTraceCli();
+  let choice: string | undefined;
+  if ('path' in resolution) {
+    try {
+      const info = await cli.version();
+      const capabilities = info.capabilities ? ` It reports ${info.capabilities} capabilities.` : '';
+      choice = await vscode.window.showInformationMessage(
+        `Trace: Using Trace CLI ${info.version ?? '(unknown version)'} at ${info.path}.${capabilities}`, choose, showLog);
+    } catch (error) {
+      showTraceError(error);
+      return;
+    }
+  } else {
+    output.info(`Searched for trace in: ${resolution.searched.join(', ') || 'nothing'}`);
+    choice = await vscode.window.showWarningMessage(`Trace: ${resolution.error}`, install, choose, showLog);
+  }
+  if (choice === install) {
+    await vscode.env.openExternal(vscode.Uri.parse('https://usetrace.si/docs#install'));
+  } else if (choice === showLog) {
+    output.show(true);
+  } else if (choice === choose) {
+    const [file] = await vscode.window.showOpenDialog({ title: 'Select the trace executable', canSelectMany: false, canSelectFolders: false,
+      openLabel: 'Use this Trace CLI' }) ?? [];
+    if (!file || file.scheme !== 'file') return;
+    // trace.cliPath is machine scoped, so it is stored in user settings only.
+    await vscode.workspace.getConfiguration('trace').update('cliPath', file.fsPath, vscode.ConfigurationTarget.Global);
+    resetCliCache();
+    const updated = resolveTraceCli();
+    if (!('path' in updated)) void vscode.window.showErrorMessage(`Trace: ${updated.error}`);
+    else void vscode.window.showInformationMessage(`Trace: Saved trace.cliPath = ${updated.path} in your user settings.`);
   }
 }
 
 export function activate(context: vscode.ExtensionContext) {
+  const output = vscode.window.createOutputChannel('Trace', { log: true });
+  context.subscriptions.push(output, { dispose: () => setTraceLog(undefined) });
+  setTraceLog(output);
   const cli = new TraceCLI();
   context.subscriptions.push(registerReviewPreview(cli));
   context.subscriptions.push(registerReviewPublication(cli));
-  const provider = new TraceProvider(cli);
+  const provider = new TraceProvider(cli, notifyBackgroundFailure);
   decorator = new ProvenanceDecorator(provider);
   context.subscriptions.push(decorator);
   diagnosticCollection = vscode.languages.createDiagnosticCollection('trace-review');
@@ -387,33 +463,86 @@ export function activate(context: vscode.ExtensionContext) {
     openCheckpointPanel(context, new TraceProvider(new TraceCLI(repo)), step));
   context.subscriptions.push(reviewFindingActions);
 
-  statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  statusBarItem = vscode.window.createStatusBarItem('trace.status', vscode.StatusBarAlignment.Left, 100);
   statusBarItem.name = 'Trace';
   context.subscriptions.push(statusBarItem);
 
   const updateStatusBar = async () => {
-    if (!statusBarItem) return;
+    const item = statusBarItem;
+    if (!item) return;
     const config = vscode.workspace.getConfiguration('trace');
     if (!config.get('showStatusBar', true)) {
-      statusBarItem.hide();
+      item.hide();
       return;
     }
     try {
-      const status = await provider.status();
-      const count = status.activeSessions ?? 0;
-      statusBarItem.text = count > 0 ? `Trace: ${count} active` : 'Trace: idle';
-      statusBarItem.tooltip = `Trace status: ${count} active session${count === 1 ? '' : 's'}`;
-      statusBarItem.show();
-    } catch {
-      statusBarItem.text = 'Trace: unavailable';
-      statusBarItem.show();
+      const status = await cli.status();
+      const count = Number(status?.active_sessions ?? 0);
+      if (status?.daemon_up === false) {
+        item.text = '$(circle-slash) Trace: daemon off';
+        item.tooltip = 'Trace: the local daemon for this repository is not running.';
+      } else {
+        item.text = count > 0 ? `$(record) Trace: ${count} active` : 'Trace: idle';
+        item.tooltip = `Trace status: ${count} active session${count === 1 ? '' : 's'}`;
+      }
+      item.command = 'trace.sessionHistory';
+    } catch (error) {
+      notifyBackgroundFailure(error);
+      const kind = error instanceof TraceCliError ? error.kind : undefined;
+      if (kind === 'not-found') {
+        item.text = '$(warning) Trace: CLI not found';
+        item.tooltip = 'Trace: set up the trace CLI';
+        item.command = 'trace.setupCli';
+      } else if (kind === 'not-initialized') {
+        item.text = 'Trace: not initialized';
+        item.tooltip = 'Trace: run trace init in this repository';
+        item.command = 'trace.init';
+      } else {
+        item.text = 'Trace: unavailable';
+        item.tooltip = 'Trace: show the log';
+        item.command = 'trace.showOutput';
+      }
     }
+    item.show();
   };
+
+  const reposProvider = new RepositoriesTreeProvider(cli);
+  let statusFolder: string | undefined;
+  let refreshPending = false;
+  const refreshNow = () => {
+    refreshPending = false;
+    void updateStatusBar();
+    reposProvider.refresh();
+  };
+  // History changes arrive as writes to the SQLite database and its WAL file. Coalesce bursts and
+  // wait for the window to be focused instead of polling the CLI.
+  const scheduleRefresh = () => {
+    refreshPending = true;
+    if (!vscode.window.state.focused || refreshTimer) return;
+    // Throttle rather than debounce: an active agent writes continuously.
+    refreshTimer = setTimeout(() => {
+      refreshTimer = undefined;
+      if (refreshPending) refreshNow();
+    }, 2000);
+  };
+  const watcher = vscode.workspace.createFileSystemWatcher('**/.trace/trace.db*');
+  context.subscriptions.push(watcher, watcher.onDidChange(scheduleRefresh), watcher.onDidCreate(scheduleRefresh), watcher.onDidDelete(scheduleRefresh),
+    { dispose: () => { if (refreshTimer) clearTimeout(refreshTimer); } });
+
+  const updateWorkspaceContext = () => {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    void vscode.commands.executeCommand('setContext', 'trace.workspaceHasTrace', folders.some(hasTraceDirectory));
+  };
+  updateWorkspaceContext();
+  context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => {
+    updateWorkspaceContext();
+    refreshNow();
+  }), watcher.onDidCreate(updateWorkspaceContext));
 
   context.subscriptions.push(
     vscode.window.onDidChangeWindowState(state => {
       if (state.focused) {
-        updateStatusBar();
+        if (refreshPending) refreshNow();
         const config = vscode.workspace.getConfiguration('trace');
         if (config.get('autoRefresh', true)) {
           const editor = vscode.window.activeTextEditor;
@@ -423,23 +552,23 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  statusInterval = setInterval(() => {
-    updateStatusBar();
-  }, 30000);
-  context.subscriptions.push({ dispose: () => { if (statusInterval) clearInterval(statusInterval); } });
-
-  updateStatusBar();
+  void updateStatusBar();
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(e => {
+      if (e.affectsConfiguration('trace.cliPath')) {
+        resetCliCache();
+        resetNotifications();
+        refreshNow();
+      }
       if (e.affectsConfiguration('trace.showStatusBar') || e.affectsConfiguration('trace.autoRefresh')) {
-        updateStatusBar();
+        void updateStatusBar();
       }
       if (e.affectsConfiguration('trace.decorationStyle')) {
         decorator?.reset();
       }
-      if (e.affectsConfiguration('trace.autoDecorate') || e.affectsConfiguration('trace.decorationStyle') ||
-          e.affectsConfiguration('trace.showImportedAttribution')) {
+      if (e.affectsConfiguration('trace.cliPath') || e.affectsConfiguration('trace.autoDecorate') ||
+          e.affectsConfiguration('trace.decorationStyle') || e.affectsConfiguration('trace.showImportedAttribution')) {
         for (const editor of vscode.window.visibleTextEditors) {
           void decorator?.decorate(editor);
         }
@@ -447,18 +576,18 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  const reposProvider = new RepositoriesTreeProvider(cli);
   context.subscriptions.push(
     vscode.window.registerTreeDataProvider('trace.repositories', reposProvider),
-    vscode.commands.registerCommand('trace.refreshRepositories', () => reposProvider.refresh())
+    vscode.commands.registerCommand('trace.refreshRepositories', () => reposProvider.refresh()),
+    vscode.commands.registerCommand('trace.showOutput', () => output.show(true)),
+    vscode.commands.registerCommand('trace.setupCli', () => setupCli(cli, output)),
+    vscode.commands.registerCommand('trace.init', () => runTraceInit()),
   );
   const rewindOutput = vscode.window.createOutputChannel('Trace Rewind');
   context.subscriptions.push(rewindOutput, vscode.commands.registerCommand('trace.undoRewind', () => undoRewind(cli, rewindOutput)));
 
   // Onboarding
-  const hasTrace = (vscode.workspace.workspaceFolders || []).some(f => {
-    try { return fs.existsSync(path.join(f.uri.fsPath, '.trace')); } catch { return false; }
-  });
+  const hasTrace = (vscode.workspace.workspaceFolders || []).some(hasTraceDirectory);
   if (!hasTrace) {
     const key = 'trace.onboardingShown';
     if (!context.globalState.get(key)) {
@@ -468,15 +597,7 @@ export function activate(context: vscode.ExtensionContext) {
         'Open docs'
       ).then(choice => {
         if (choice === 'Run trace init') {
-          if (!vscode.workspace.isTrusted) {
-            void vscode.window.showErrorMessage('Trace requires a trusted workspace.');
-            return;
-          }
-          const terminal = vscode.window.createTerminal('Trace Init');
-          terminal.show();
-          const cliPath = vscode.workspace.getConfiguration('trace').get('cliPath', 'trace');
-          const quotedCli = `'${cliPath.replace(/'/g, `'\\''`)}'`;
-          terminal.sendText(`${quotedCli} init`);
+          void runTraceInit();
         } else if (choice === 'Open docs') {
           vscode.env.openExternal(vscode.Uri.parse('https://usetrace.si/docs'));
         }
@@ -514,8 +635,8 @@ export function activate(context: vscode.ExtensionContext) {
         } else {
           vscode.window.showInformationMessage(`Line ${line}: no trace provenance found`);
         }
-      } catch (err: any) {
-        vscode.window.showErrorMessage(`Trace: ${err.message}`);
+      } catch (err) {
+        showTraceError(err);
       }
     }),
 
@@ -545,8 +666,8 @@ export function activate(context: vscode.ExtensionContext) {
           });
           await vscode.window.showTextDocument(doc, { preview: true });
         }
-      } catch (err: any) {
-        vscode.window.showErrorMessage(`Trace: ${err.message}`);
+      } catch (err) {
+        showTraceError(err);
       }
     }),
 
@@ -597,8 +718,8 @@ export function activate(context: vscode.ExtensionContext) {
         }
         const count = [...byFile.values()].reduce((total, diagnostics) => total + diagnostics.length, 0);
         vscode.window.showInformationMessage(`${count} review findings loaded` + (count < findings.length ? ` · ${findings.length - count} changed-file findings skipped` : ''));
-      } catch (err: any) {
-        vscode.window.showErrorMessage(`Trace: ${err.message}`);
+      } catch (err) {
+        showTraceError(err);
       }
     }),
 
@@ -606,8 +727,8 @@ export function activate(context: vscode.ExtensionContext) {
       try {
         const status = await cli.status();
         await openTranscriptTimeline(context, new TraceProvider(new TraceCLI(status.repo)), sessionId);
-      } catch (err: any) {
-        vscode.window.showErrorMessage(`Trace: ${err.message}`);
+      } catch (err) {
+        showTraceError(err);
       }
     }),
 
@@ -623,8 +744,8 @@ export function activate(context: vscode.ExtensionContext) {
         if (!Number.isSafeInteger(s) || s < 1) return;
         const status = await cli.status();
         await openCheckpointPanel(context, new TraceProvider(new TraceCLI(status.repo)), s);
-      } catch (err: any) {
-        vscode.window.showErrorMessage(`Trace: ${err.message}`);
+      } catch (err) {
+        showTraceError(err);
       }
     }),
 
@@ -640,16 +761,16 @@ export function activate(context: vscode.ExtensionContext) {
         if (!Number.isSafeInteger(s) || s < 1) return;
         const status = await cli.status();
         await openCheckpointPanel(context, new TraceProvider(new TraceCLI(status.repo)), s);
-      } catch (err: any) {
-        vscode.window.showErrorMessage(`Trace: ${err.message}`);
+      } catch (err) {
+        showTraceError(err);
       }
     }),
 
     vscode.commands.registerCommand('trace.dashboard', async () => {
       try {
         await openDashboard(context, provider);
-      } catch (err: any) {
-        vscode.window.showErrorMessage(`Trace: ${err.message}`);
+      } catch (err) {
+        showTraceError(err);
       }
     }),
 
@@ -671,13 +792,18 @@ export function activate(context: vscode.ExtensionContext) {
             `Trace Brain: all ${verified} code-linked decisions verified (0 stale, 0 poisoned).`
           );
         }
-      } catch (err: any) {
-        vscode.window.showErrorMessage(`Trace Brain stale check: ${err.message}`);
+      } catch (err) {
+        showTraceError(err, 'Trace Brain stale check');
       }
     }),
 
     vscode.window.onDidChangeActiveTextEditor(editor => {
       if (editor && decorator) decorator.decorate(editor);
+      const folder = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri.toString();
+      if (folder && folder !== statusFolder) {
+        statusFolder = folder;
+        void updateStatusBar();
+      }
     }),
 
     vscode.workspace.onDidChangeTextDocument(event => {
@@ -699,8 +825,8 @@ export function activate(context: vscode.ExtensionContext) {
 
 export function deactivate() {
   if (decorateTimer) clearTimeout(decorateTimer);
-  if (statusInterval) clearInterval(statusInterval);
-  statusInterval = undefined;
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = undefined;
   statusBarItem = undefined;
   decorator = undefined;
   transcriptPanel?.dispose();
