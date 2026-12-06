@@ -101,20 +101,23 @@ function transcriptHtml(sessionId: string, messages: any[]): string {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
-body { font-family: system-ui, sans-serif; margin: 1rem; background: #111; color: #eee; }
-h1 { color: #7cf; }
-.entry { border-left: 4px solid #444; padding: .5rem .75rem; margin: .5rem 0; background: #1a1a1a; border-radius: .25rem; }
+body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); margin: 1rem; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); }
+h1 { color: var(--vscode-textLink-foreground); }
+button { font: inherit; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid var(--vscode-button-border, transparent); padding: .25rem .75rem; cursor: pointer; }
+button:hover { background: var(--vscode-button-hoverBackground); }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.entry { border-left: 4px solid var(--vscode-panel-border); padding: .5rem .75rem; margin: .5rem 0; background: var(--vscode-textBlockQuote-background); border-radius: .25rem; }
 .role { font-weight: bold; text-transform: uppercase; font-size: .75rem; margin-bottom: .25rem; }
-.user { border-color: #4a90d9; }
-.user .role { color: #4a90d9; }
-.assistant { border-color: #4caf50; }
-.assistant .role { color: #4caf50; }
-.tool { border-color: #ff9800; }
-.tool .role { color: #ff9800; }
-.thinking { border-color: #9c27b0; }
-.thinking .role { color: #9c27b0; }
+.user { border-color: var(--vscode-charts-blue); }
+.user .role { color: var(--vscode-charts-blue); }
+.assistant { border-color: var(--vscode-charts-green); }
+.assistant .role { color: var(--vscode-charts-green); }
+.tool { border-color: var(--vscode-charts-orange); }
+.tool .role { color: var(--vscode-charts-orange); }
+.thinking { border-color: var(--vscode-charts-purple); }
+.thinking .role { color: var(--vscode-charts-purple); }
 .content { white-space: pre-wrap; word-break: break-word; }
-.meta { font-size: .7rem; color: #888; margin-top: .25rem; }
+.meta { font-size: .7rem; color: var(--vscode-descriptionForeground); margin-top: .25rem; }
 </style>
 </head>
 <body>
@@ -169,11 +172,14 @@ function checkpointHtml(checkpoint: any): string {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
-body { font-family: system-ui, sans-serif; margin: 1rem; background: #111; color: #eee; }
-h1 { color: #7cf; }
+body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); margin: 1rem; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); }
+h1 { color: var(--vscode-textLink-foreground); }
+button { font: inherit; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid var(--vscode-button-border, transparent); padding: .25rem .75rem; cursor: pointer; }
+button:hover { background: var(--vscode-button-hoverBackground); }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .section { margin: 1rem 0; }
-.label { color: #7cf; font-weight: bold; }
-pre { background: #1a1a1a; padding: .75rem; border-radius: .25rem; white-space: pre-wrap; word-break: break-word; }
+.label { color: var(--vscode-textLink-foreground); font-weight: bold; }
+pre { font-family: var(--vscode-editor-font-family); background: var(--vscode-textCodeBlock-background); border: 1px solid var(--vscode-panel-border); padding: .75rem; border-radius: .25rem; white-space: pre-wrap; word-break: break-word; }
 ul { padding-left: 1.25rem; }
 </style>
 </head>
@@ -261,10 +267,13 @@ function dashboardHtml(stats: any): string {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
-body { font-family: system-ui, sans-serif; margin: 1rem; background: #111; color: #eee; }
-h1 { color: #7cf; }
-.stat { display: inline-block; margin: .5rem; padding: .75rem; background: #222; border-radius: .5rem; }
-.stat .k { color: #7cf; font-weight: bold; }
+body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); margin: 1rem; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); }
+h1 { color: var(--vscode-textLink-foreground); }
+button { font: inherit; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid var(--vscode-button-border, transparent); padding: .25rem .75rem; cursor: pointer; }
+button:hover { background: var(--vscode-button-hoverBackground); }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.stat { display: inline-block; margin: .5rem; padding: .75rem; background: var(--vscode-textBlockQuote-background); border: 1px solid var(--vscode-panel-border); border-radius: .5rem; }
+.stat .k { color: var(--vscode-textLink-foreground); font-weight: bold; }
 ul { padding-left: 1.25rem; }
 </style>
 </head>
