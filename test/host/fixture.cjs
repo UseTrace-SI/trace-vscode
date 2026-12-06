@@ -46,14 +46,27 @@ function createWorkspace(root) {
   const fixtureCLI = __filename;
   const workspace = join(root, 'fixture.code-workspace');
   writeFileSync(workspace, JSON.stringify({ folders: [{ path: first }, { path: checkout }], settings: {
-    'trace.cliPath': fixtureCLI, 'trace.autoDecorate': false, 'trace.autoRefresh': false, 'trace.showStatusBar': false,
+    'trace.autoDecorate': false, 'trace.autoRefresh': false, 'trace.showStatusBar': false,
     'trace.showImportedAttribution': true,
     'git.enabled': false, 'extensions.autoCheckUpdates': false, 'extensions.autoUpdate': false, 'telemetry.telemetryLevel': 'off',
   } }));
   return { fixtureCLI, workspace };
 }
 
+// The capability list the extension reads from `trace version --json`. Flags that are not listed
+// would be probed with `--help`, which this fixture does not answer, so the list covers every call.
+const capabilities = [
+  'status', 'why', 'why --with-imported', 'why --rev',
+  'review', 'review --structured', 'review --no-launch', 'review --rev', 'review --with-impact',
+  'review source', 'review source --base', 'review source --head', 'review source --side', 'review source --line',
+  'review github-request', 'review github-request --finding',
+  'api', 'api --method', 'api --endpoint', 'api --remote', 'api --input',
+];
+
 function serve(root, args) {
+  if (args.length === 2 && args[0] === 'version' && args[1] === '--json') {
+    return { version: 'fixture', commit: 'fixture', date: 'fixture', capabilities };
+  }
   const [repoFlag, directory, command, target] = args;
   assert.equal(repoFlag, '--repo');
   if (command === 'status') return { repo: directory, active_sessions: 0 };

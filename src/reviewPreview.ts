@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { promisify } from 'util';
 import * as vscode from 'vscode';
 import type { TraceCLI } from './cli';
+import { showTraceError } from './feedback';
 import { decisionQueryError, decisionValidityError, normalizeReviewGitHubURL, renderReviewPreview, reviewDisplayPath, reviewRangeError, reviewRulesPathError, reviewSectionLabel,
   type ReviewCatalog, type ReviewPlan, type ReviewPreviewOptions, type ReviewPreviewSource, type ReviewSectionCatalog, type ReviewSourceRevision,
   type ReviewSourceTarget } from './review';
@@ -50,12 +51,12 @@ async function previewWithFileSelection(cli: TraceCLI, options: ReviewPreviewOpt
       if (fileIDs?.length === 1) {
         const sections = await cli.listReviewSections(options, directory, fileIDs[0]);
         if (sections.fileID !== fileIDs[0] || !sameRevision(sections)) {
-          throw new Error('The pull request changed. Reopen the review to select a section.');
+          throw new Error('The pull request changed. Reopen the review to select a section.', { cause: error });
         }
         const choices = sections.sections.filter(part => part.patchBytes > 0).map(part => ({
           label: `Section ${part.range.number} of ${part.range.total}`, description: reviewSectionLabel(part.range), part,
         }));
-        if (!choices.length) throw new Error('This file has no text sections within the review limit.');
+        if (!choices.length) throw new Error('This file has no text sections within the review limit.', { cause: error });
         const result = await vscode.window.showQuickPick(choices, {
           title: `Choose a section of ${reviewDisplayPath(sections.path)}`,
           placeHolder: choices.length < sections.sections.length ? 'Some lines exceed the section limit.' : undefined,
@@ -192,8 +193,7 @@ export function registerReviewPreview(cli: TraceCLI): vscode.Disposable {
         throw error;
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message.trim() : String(error);
-      void vscode.window.showErrorMessage(`Trace review preview: ${message}`);
+      showTraceError(error, 'Trace review preview');
     }
   };
   return vscode.Disposable.from(
@@ -250,8 +250,7 @@ export function registerReviewPreview(cli: TraceCLI): vscode.Disposable {
           throw error;
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message.trim() : String(error);
-        void vscode.window.showErrorMessage(`Trace review source: ${message}`);
+        showTraceError(error, 'Trace review source');
       }
     }),
     vscode.commands.registerCommand('trace.reviewPreview', () => openPreview('range')),

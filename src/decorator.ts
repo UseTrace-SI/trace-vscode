@@ -30,7 +30,7 @@ export class ProvenanceDecorator {
       overviewRulerLane: style === 'inline' ? undefined : vscode.OverviewRulerLane.Right,
       after: style === 'gutter' ? undefined : {
         margin: '0 0 0 2em',
-        color: 'rgba(128, 128, 128, 0.6)',
+        color: new vscode.ThemeColor('editorCodeLens.foreground'),
         fontStyle: 'italic',
       },
       isWholeLine: true,

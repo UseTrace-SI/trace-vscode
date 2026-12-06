@@ -1,4 +1,10 @@
 import { TraceCLI } from './cli';
+import { TraceCliError } from './errors';
+
+/** CLI failures (missing CLI, unsupported command, uninitialized repository) reach the caller. */
+function rethrowCliError(error: unknown): void {
+  if (error instanceof TraceCliError) throw error;
+}
 
 export interface WhyResult {
   found: boolean;
@@ -134,7 +140,7 @@ export function importedAttributionDetails(note: ImportedAttribution): string {
 export class TraceProvider {
   private cli: TraceCLI;
 
-  constructor(cli: TraceCLI) {
+  constructor(cli: TraceCLI, private readonly onBackgroundError?: (error: unknown) => void) {
     this.cli = cli;
   }
 
@@ -150,7 +156,8 @@ export class TraceProvider {
         prompt: result?.prompt,
         imported: includeImported ? importedAttribution(result) : undefined,
       };
-    } catch {
+    } catch (error) {
+      rethrowCliError(error);
       return { found: false };
     }
   }
@@ -184,7 +191,8 @@ export class TraceProvider {
         if (tokensOut != null) session.tokensOut = Number(tokensOut);
         return session;
       });
-    } catch {
+    } catch (error) {
+      rethrowCliError(error);
       return [];
     }
   }
@@ -221,7 +229,8 @@ export class TraceProvider {
         tokensOut: t.tokens_out ?? t.tokensOut,
         tokens: t.tokens ?? t.token_count ?? t.total_tokens,
       }));
-    } catch {
+    } catch (error) {
+      rethrowCliError(error);
       return [];
     }
   }
@@ -237,7 +246,8 @@ export class TraceProvider {
         step: m.step,
         sessionId: m.session_id || m.sessionId || sessionId,
       }));
-    } catch {
+    } catch (error) {
+      rethrowCliError(error);
       return [];
     }
   }
@@ -246,7 +256,8 @@ export class TraceProvider {
     try {
       const raw = await this.cli.show(step);
       return this.mapCheckpoint(raw, step);
-    } catch {
+    } catch (error) {
+      rethrowCliError(error);
       return { step };
     }
   }
@@ -255,7 +266,8 @@ export class TraceProvider {
     try {
       const raw = await this.cli.stats();
       return this.mapStats(raw);
-    } catch {
+    } catch (error) {
+      rethrowCliError(error);
       return { sessions: 0, turns: 0, keyframes: 0, ops: 0, messages: 0, commits: 0, agents: {}, storageBytes: 0, tokensIn: 0, tokensOut: 0 };
     }
   }
@@ -396,7 +408,8 @@ export class TraceProvider {
         const imported = includeImported ? importedAttribution(line) : undefined;
         return imported ? [{ line: line.line, imported }] : [];
       });
-    } catch {
+    } catch (error) {
+      this.onBackgroundError?.(error);
       return [];
     }
   }

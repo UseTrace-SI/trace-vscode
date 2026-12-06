@@ -75,7 +75,7 @@ async function run() {
     const publication = vscode.window.activeTextEditor;
     assert.equal(publication.document.uri.scheme, 'trace-review-publication');
     const content = publication.document.getText();
-    assert.match(content, /Finding 1 · "src\/server.ts":1–2\n    Exact fixture comment/);
+    assert.match(content, /Finding 1 · "src\/server.ts":1–2\n {4}Exact fixture comment/);
     assert.match(content, /Finding 2 · Outside verified added lines/);
     await vscode.commands.executeCommand('type', { text: 'unapproved edit\n' });
     assert.equal(publication.document.getText(), content);

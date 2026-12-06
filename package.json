@@ -5,9 +5,13 @@
   "version": "0.1.0",
   "publisher": "UseTrace",
   "license": "Apache-2.0",
+  "homepage": "https://usetrace.si",
   "repository": {
     "type": "git",
     "url": "https://github.com/UseTrace-SI/trace-vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/UseTrace-SI/trace-vscode/issues"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -24,30 +28,17 @@
     "agent"
   ],
   "activationEvents": [
-    "onCommand:trace.checkpointView",
-    "onCommand:trace.checkStaleFacts",
-    "onCommand:trace.dashboard",
-    "onCommand:trace.reviewFindings",
-    "onCommand:trace.reviewPreview",
-    "onCommand:trace.reviewPreviewGitHub",
-    "onCommand:trace.reviewPreviewGitHubURL",
-    "onCommand:trace.reviewPreviewFollowUp",
-    "onCommand:trace.reviewPreviewSource",
-    "onCommand:trace.reviewPublicationPreview",
-    "onCommand:trace.reviewPublicationConfirm",
-    "onCommand:trace.sessionHistory",
-    "onCommand:trace.transcriptTimeline",
-    "onCommand:trace.turnView",
-    "onCommand:trace.undoRewind",
-    "onCommand:trace.why",
-    "onView:trace.repositories",
     "workspaceContains:.trace"
   ],
   "main": "./out/extension.js",
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Trace runs local CLI commands in the selected workspace."
+      "description": "Every Trace feature runs the local trace CLI on files in the workspace, so Trace stays disabled until you trust the workspace."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Trace reads local Git repositories and .trace history through the local CLI."
     }
   },
   "contributes": {
@@ -129,13 +120,37 @@
       {
         "command": "trace.checkStaleFacts",
         "title": "Trace: Check Stale Decisions & Memory Poisoning"
+      },
+      {
+        "command": "trace.setupCli",
+        "title": "Trace: Set Up CLI"
+      },
+      {
+        "command": "trace.init",
+        "title": "Trace: Initialize Repository"
+      },
+      {
+        "command": "trace.showOutput",
+        "title": "Trace: Show Log"
       }
     ],
     "menus": {
       "editor/title": [
-        { "command": "trace.reviewPreviewJump", "when": "resourceScheme == trace-review-preview", "group": "navigation" },
-        { "command": "trace.reviewPreviewSource", "when": "resourceScheme == trace-review-preview", "group": "navigation" },
-        { "command": "trace.reviewPublicationConfirm", "when": "resourceScheme == trace-review-publication", "group": "navigation" }
+        {
+          "command": "trace.reviewPreviewJump",
+          "when": "resourceScheme == trace-review-preview",
+          "group": "navigation"
+        },
+        {
+          "command": "trace.reviewPreviewSource",
+          "when": "resourceScheme == trace-review-preview",
+          "group": "navigation"
+        },
+        {
+          "command": "trace.reviewPublicationConfirm",
+          "when": "resourceScheme == trace-review-publication",
+          "group": "navigation"
+        }
       ]
     },
     "configuration": {
@@ -143,9 +158,10 @@
       "properties": {
         "trace.cliPath": {
           "type": "string",
-          "default": "trace",
+          "default": "",
+          "scope": "machine",
           "restricted": true,
-          "description": "Path to the trace CLI binary"
+          "markdownDescription": "Absolute path to the `trace` executable. Leave empty to search `PATH`, then `~/.local/bin` and the Homebrew directories (`%LOCALAPPDATA%\\Programs\\Trace\\bin` on Windows). This setting is read from user settings only; workspace settings cannot change it."
         },
         "trace.autoDecorate": {
           "type": "boolean",
@@ -180,11 +196,26 @@
         }
       }
     },
+    "taskDefinitions": [
+      {
+        "type": "trace",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The trace subcommand to run."
+          }
+        }
+      }
+    ],
     "views": {
       "explorer": [
         {
           "id": "trace.repositories",
-          "name": "Trace Repositories"
+          "name": "Trace Repositories",
+          "when": "trace.workspaceHasTrace"
         }
       ]
     }
@@ -193,16 +224,23 @@
     "compile": "tsc -p ./",
     "typecheck": "tsc --noEmit -p ./",
     "watch": "tsc -watch -p ./",
-    "lint": "npm run typecheck",
+    "lint": "npm run typecheck && eslint .",
     "vscode:prepublish": "npm run compile",
-    "package": "npm exec --yes --package=@vscode/vsce@4.1.0 -- vsce package --no-dependencies",
+    "package": "vsce package --no-dependencies",
+    "docs": "node scripts/readme-tables.mjs",
+    "docs:check": "node scripts/readme-tables.mjs --check",
     "test": "node --experimental-vm-modules node_modules/vitest/vitest.mjs run",
     "test:host": "node test/run-host.cjs"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.10",
     "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "4.1.1",
+    "eslint": "^10.16.0",
+    "ovsx": "1.4.0",
     "typescript": "~5.7.0",
+    "typescript-eslint": "^8.74.0",
     "vitest": "^5.0.0"
   }
 }

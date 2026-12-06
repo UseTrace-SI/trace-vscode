@@ -5,6 +5,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import * as vscode from 'vscode';
 import type { TraceCLI } from './cli';
+import { showTraceError } from './feedback';
 import { parsePublicationReport, parseReviewRevision, reviewDisplayPath } from './review';
 
 const scheme = 'trace-review-publication';
@@ -170,7 +171,7 @@ function reviewURL(text: string, state: OpenPreview): string {
 export function registerReviewPublication(cli: TraceCLI): vscode.Disposable {
   const documents = new Map<string, OpenPreview>();
   const reportError = (error: unknown) => {
-    void vscode.window.showErrorMessage(`Trace GitHub review: ${error instanceof Error ? error.message.trim() : String(error)}`);
+    showTraceError(error, 'Trace GitHub review');
   };
   return vscode.Disposable.from(
     vscode.workspace.registerTextDocumentContentProvider(scheme, {
